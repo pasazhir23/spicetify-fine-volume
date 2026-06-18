@@ -1,29 +1,36 @@
+// @ts-check
+
+//  ========================================================================
+//  Spicetify Extension: FineVolume
+//  Description: Re-scales the volume slider to allow precise adjustments 
+//               in lower ranges using a custom volume curve.
+//  Author: pasazhir23
+//  ========================================================================
+
 (async function FineVolumePlugin() {
     while (!Spicetify?.Player?.getVolume || !Spicetify?.Player?.setVolume) {
         await new Promise(resolve => setTimeout(resolve, 100));
     }
 
-    console.log("%c[FineVolume] Градиент и крутилка настроены!", "color: #a020f0; font-weight: bold; font-size: 14px;");
+    console.log("%c[FineVolume] Extension successfully initialized!", "color: #a020f0; font-weight: bold; font-size: 14px;");
 
-    // === НАСТРОЙКИ ЦВЕТА ===
-    const COLOR_START  = '#ffffff'; // Белый цвет в начале шкалы
-    const COLOR_END    = '#4a154b'; // Темно-фиолетовый в конце шкалы (зоне буста)
-    const COLOR_EMPTY  = '#282828'; // Глубокий серый/темный для неактивной части ползунка
-    const COLOR_TEXT_STAGE2 = '#9370DB'; // Цвет процентажа в зоне точной настройки
+    // === COLOR CONFIGURATION ===
+    const COLOR_START  = '#ffffff'; // Start color of the track gradient (low volume)
+    const COLOR_END    = '#4a154b'; // End color of the track gradient (high volume)
+    const COLOR_EMPTY  = '#282828'; // Background color for the unselected track area
+    const COLOR_TEXT_STAGE2 = '#9370DB'; // Percentage label color when exceeding the split point
 
-    // === НАСТРОЙКИ ШКАЛЫ ГРОМКОСТИ ===
-    // Реальный процент громкости (от 0 до 100), на котором начинается точная настройка.
-    // Твоё значение 60 означает, что первая часть ползунка будет регулировать звук от 0% до 60%.
+    // === VOLUME CURVE CONFIGURATION ===
+    // The actual Spotify volume percentage (0-100) where the fine-tuning stage ends.
     const PERCENT_STAGE = 60; 
 
-    // Точка излома на самом ползунке (от 0 до 100 пикселей шкалы). По умолчанию ровно посередине (50).
+    // The visual split point on the slider track (0-100) where the scale transforms.
     const SLIDER_SPLIT_POINT = 50; 
 
-
-    // Переводим проценты в доли для Spotify API (например, 60% -> 0.6)
+    // Convert percentage to decimal format required by Spicetify API
     const stageVolumeLimit = PERCENT_STAGE / 100;
 
-    // Добавляем CSS стили для красивого белого круглого бегунка без обрезки пикселей
+    // Inject custom CSS styles for the clean minimalist thumb and input alignment
     if (!document.getElementById('fine-volume-styles')) {
         const style = document.createElement('style');
         style.id = 'fine-volume-styles';
@@ -39,7 +46,7 @@
                 padding: 0;
                 margin: 0;
             }
-            /* Стили круглого бегунка (для Chromium движка Spotify) */
+            /* Webkit slider thumb styling (Spotify Chromium engine) */
             #custom-fine-volume::-webkit-slider-thumb {
                 appearance: none;
                 width: 12px;
@@ -50,7 +57,7 @@
                 cursor: pointer;
                 transition: transform 0.1s ease;
             }
-            /* Легкое увеличение кружочка при наведении на сам ползунок */
+            /* Smooth scaling effect on hover */
             #custom-fine-volume:hover::-webkit-slider-thumb {
                 transform: scale(1.2);
             }
@@ -58,7 +65,7 @@
         document.head.appendChild(style);
     }
 
-    // Динамическая математика перевода положения ползунка в громкость Spotify
+    // Mathematical mapping: Slider Value (0-100) -> Spotify Volume (0.0-1.0)
     function sliderToVolume(sliderVal) {
         if (sliderVal <= SLIDER_SPLIT_POINT) {
             return (sliderVal / SLIDER_SPLIT_POINT) * stageVolumeLimit;
@@ -69,7 +76,7 @@
         }
     }
 
-    // Динамическая математика перевода громкости Spotify в положение ползунка
+    // Mathematical mapping: Spotify Volume (0.0-1.0) -> Slider Value (0-100)
     function volumeToSlider(vol) {
         if (vol <= stageVolumeLimit) {
             return (vol / stageVolumeLimit) * SLIDER_SPLIT_POINT;
@@ -87,6 +94,7 @@
                                 
         if (!volumeContainer || document.getElementById('custom-fine-volume')) return;
 
+        // Hide native slider elements and prevent them from intercepting scroll actions
         const nativeSlider = volumeContainer.querySelector('div[role="slider"]') || 
                              volumeContainer.querySelector('.playback-bar') ||
                              volumeContainer.querySelector('div[class*="progress-bar"]');
@@ -128,11 +136,11 @@
         
         customSlider.value = volumeToSlider(Spicetify.Player.getVolume());
 
+        // Update the track gradient background and label text dynamically
         function updateSliderView(sliderVal) {
             const realVolumePercent = Math.round(sliderToVolume(sliderVal) * 100);
             percentLabel.innerText = `${realVolumePercent}%`;
 
-            // Цвет текста меняется в зависимости от того, перешли ли мы порог
             if (sliderVal <= SLIDER_SPLIT_POINT) {
                 percentLabel.style.color = COLOR_START;
             } else {
@@ -150,6 +158,7 @@
             Spicetify.Player.setVolume(sliderToVolume(val));
         });
 
+        // Intercept mouse wheel scrolling on the custom slider area
         wrapper.addEventListener('wheel', (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -167,6 +176,7 @@
         wrapper.appendChild(customSlider);
         volumeContainer.appendChild(wrapper);
 
+        // Sync custom slider state if volume changes externally (e.g., media keys, system level)
         Spicetify.Player.addEventListener('volumechange', () => {
             const updatedVol = Spicetify.Player.getVolume();
             const sliderVal = volumeToSlider(updatedVol);
@@ -175,6 +185,7 @@
         });
     }
 
+    // Monitor DOM mutations to re-inject the slider if Spotify re-renders the player UI
     const observer = new MutationObserver(() => injectCustomSlider());
     observer.observe(document.body, { childList: true, subtree: true });
     
