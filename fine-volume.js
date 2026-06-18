@@ -1,42 +1,49 @@
-// @ts-check
-
-//  ========================================================================
-//  Spicetify Extension: FineVolume
-//  Description: Re-scales the volume slider to allow precise adjustments 
-//               in lower ranges using a custom volume curve.
-//  Author: pasazhir23
-//  ========================================================================
+// ========================================================================
+// Spicetify Extension: FineVolume (With Settings UI)
+// Description: Re-scales the volume slider for precise lower-range adjustment
+//              and provides a fully customizable Settings menu.
+// Author: pasazhir
+// ========================================================================
 
 (async function FineVolumePlugin() {
-    while (!Spicetify?.Player?.getVolume || !Spicetify?.Player?.setVolume) {
+    // Ждем загрузки базовых модулей плеера и модального окна
+    while (!Spicetify?.Player?.getVolume || !Spicetify?.Player?.setVolume || !Spicetify?.PopupModal || !Spicetify?.Topbar) {
         await new Promise(resolve => setTimeout(resolve, 100));
     }
 
     console.log("%c[FineVolume] Extension successfully initialized!", "color: #a020f0; font-weight: bold; font-size: 14px;");
 
-    // === COLOR CONFIGURATION ===
-    const COLOR_START  = '#ffffff'; // Start color of the track gradient (low volume)
-    const COLOR_END    = '#4a154b'; // End color of the track gradient (high volume)
-    const COLOR_EMPTY  = '#282828'; // Background color for the unselected track area
-    const COLOR_TEXT_STAGE2 = '#9370DB'; // Percentage label color when exceeding the split point
+    const getSetting = (key, fallback) => localStorage.getItem(`finevolume:${key}`) || fallback;
+    const setSetting = (key, value) => {
+        localStorage.setItem(`finevolume:${key}`, value);
+        applyStylesAndUpdates();
+    };
 
-    // === VOLUME CURVE CONFIGURATION ===
-    // The actual Spotify volume percentage (0-100) where the fine-tuning stage ends.
-    const PERCENT_STAGE = 60; 
+    let config = {};
 
-    // The visual split point on the slider track (0-100) where the scale transforms.
-    const SLIDER_SPLIT_POINT = 50; 
+    function applyStylesAndUpdates() {
+        config = {
+            colorStart: getSetting('colorStart', '#ffffff'),
+            colorEnd: getSetting('colorEnd', '#4a154b'),
+            colorEmpty: getSetting('colorEmpty', '#282828'),
+            colorTextStage2: getSetting('colorTextStage2', '#9370DB'),
+            colorThumbStage2: getSetting('colorThumbStage2', '#9370DB'),
+            percentStage: parseInt(getSetting('percentStage', '60')),
+            sliderSplitPoint: parseInt(getSetting('sliderSplitPoint', '50')),
+            sliderWidth: parseInt(getSetting('sliderWidth', '200')),
+            showPercentage: getSetting('showPercentage', 'true') === 'true'
+        };
 
-    // Convert percentage to decimal format required by Spicetify API
-    const stageVolumeLimit = PERCENT_STAGE / 100;
+        let style = document.getElementById('fine-volume-styles');
+        if (!style) {
+            style = document.createElement('style');
+            style.id = 'fine-volume-styles';
+            document.head.appendChild(style);
+        }
 
-    // Inject custom CSS styles for the clean minimalist thumb and input alignment
-    if (!document.getElementById('fine-volume-styles')) {
-        const style = document.createElement('style');
-        style.id = 'fine-volume-styles';
         style.innerHTML = `
             #custom-fine-volume {
-                width: 200px !important;
+                width: ${config.sliderWidth}px !important;
                 height: 6px;
                 border-radius: 3px;
                 appearance: none;
@@ -46,45 +53,75 @@
                 padding: 0;
                 margin: 0;
             }
-            /* Webkit slider thumb styling (Spotify Chromium engine) */
             #custom-fine-volume::-webkit-slider-thumb {
                 appearance: none;
                 width: 12px;
                 height: 12px;
                 border-radius: 50%;
-                background: #ffffff !important;
+                background: #ffffff;
                 box-shadow: 0 2px 4px rgba(0,0,0,0.5);
                 cursor: pointer;
-                transition: transform 0.1s ease;
+                transition: transform 0.1s ease, background-color 0.2s ease;
             }
-            /* Smooth scaling effect on hover */
             #custom-fine-volume:hover::-webkit-slider-thumb {
                 transform: scale(1.2);
             }
+            .fine-volume-stage2-thumb::-webkit-slider-thumb {
+                background-color: ${config.colorThumbStage2} !important;
+            }
         `;
-        document.head.appendChild(style);
+
+        const slider = document.getElementById('custom-fine-volume');
+        if (slider) {
+            triggerSliderUpdate(parseFloat(slider.value));
+        }
     }
 
-    // Mathematical mapping: Slider Value (0-100) -> Spotify Volume (0.0-1.0)
     function sliderToVolume(sliderVal) {
-        if (sliderVal <= SLIDER_SPLIT_POINT) {
-            return (sliderVal / SLIDER_SPLIT_POINT) * stageVolumeLimit;
+        const stageVolumeLimit = config.percentStage / 100;
+        if (sliderVal <= config.sliderSplitPoint) {
+            return (sliderVal / config.sliderSplitPoint) * stageVolumeLimit;
         } else {
-            const remainingSlider = 100 - SLIDER_SPLIT_POINT;
+            const remainingSlider = 100 - config.sliderSplitPoint;
             const remainingVolume = 1.0 - stageVolumeLimit;
-            return stageVolumeLimit + ((sliderVal - SLIDER_SPLIT_POINT) / remainingSlider) * remainingVolume;
+            return stageVolumeLimit + ((sliderVal - config.sliderSplitPoint) / remainingSlider) * remainingVolume;
         }
     }
 
-    // Mathematical mapping: Spotify Volume (0.0-1.0) -> Slider Value (0-100)
     function volumeToSlider(vol) {
+        const stageVolumeLimit = config.percentStage / 100;
         if (vol <= stageVolumeLimit) {
-            return (vol / stageVolumeLimit) * SLIDER_SPLIT_POINT;
+            return (vol / stageVolumeLimit) * config.sliderSplitPoint;
         } else {
-            const remainingSlider = 100 - SLIDER_SPLIT_POINT;
+            const remainingSlider = 100 - config.sliderSplitPoint;
             const remainingVolume = 1.0 - stageVolumeLimit;
-            return SLIDER_SPLIT_POINT + ((vol - stageVolumeLimit) / remainingVolume) * remainingSlider;
+            return config.sliderSplitPoint + ((vol - stageVolumeLimit) / remainingVolume) * remainingSlider;
         }
+    }
+
+    function triggerSliderUpdate(sliderVal) {
+        const slider = document.getElementById('custom-fine-volume');
+        const label = document.getElementById('fine-volume-label');
+        if (!slider || !label) return;
+
+        const realVolumePercent = Math.round(sliderToVolume(sliderVal) * 100);
+        
+        label.style.display = config.showPercentage ? 'block' : 'none';
+        label.innerText = `${realVolumePercent}%`;
+
+        if (sliderVal <= config.sliderSplitPoint) {
+            label.style.color = config.colorStart;
+            slider.classList.remove('fine-volume-stage2-thumb');
+        } else {
+            label.style.color = config.colorTextStage2;
+            if (!config.showPercentage) {
+                slider.classList.add('fine-volume-stage2-thumb');
+            } else {
+                slider.classList.remove('fine-volume-stage2-thumb');
+            }
+        }
+
+        slider.style.background = `linear-gradient(to right, ${config.colorStart} 0%, ${config.colorEnd} ${sliderVal}%, ${config.colorEmpty} ${sliderVal}%, ${config.colorEmpty} 100%)`;
     }
 
     function injectCustomSlider() {
@@ -94,37 +131,23 @@
                                 
         if (!volumeContainer || document.getElementById('custom-fine-volume')) return;
 
-        // Hide native slider elements and prevent them from intercepting scroll actions
         const nativeSlider = volumeContainer.querySelector('div[role="slider"]') || 
                              volumeContainer.querySelector('.playback-bar') ||
                              volumeContainer.querySelector('div[class*="progress-bar"]');
         if (nativeSlider) {
             nativeSlider.style.display = 'none';
-            nativeSlider.addEventListener('wheel', (e) => {
-                e.stopPropagation();
-                e.preventDefault();
-            }, { passive: false });
         }
 
         const wrapper = document.createElement('div');
         wrapper.id = 'fine-volume-wrapper';
         wrapper.style.cssText = `
             display: flex;
-            flex-direction: column;
+            flex-direction: row;
             align-items: center;
+            justify-content: center;
             position: relative;
-            padding: 4px 0;
-        `;
-
-        const percentLabel = document.createElement('div');
-        percentLabel.id = 'fine-volume-label';
-        percentLabel.style.cssText = `
-            font-size: 11px;
-            color: #b3b3b3;
-            font-weight: bold;
-            margin-bottom: 5px;
-            font-family: var(--font-family, sans-serif);
-            transition: color 0.2s ease;
+            gap: 10px;
+            height: 100%;
         `;
 
         const customSlider = document.createElement('input');
@@ -134,31 +157,43 @@
         customSlider.max = '100';
         customSlider.step = '0.1';
         
+        config = {
+            colorStart: getSetting('colorStart', '#ffffff'),
+            colorEnd: getSetting('colorEnd', '#4a154b'),
+            colorEmpty: getSetting('colorEmpty', '#282828'),
+            colorTextStage2: getSetting('colorTextStage2', '#9370DB'),
+            colorThumbStage2: getSetting('colorThumbStage2', '#9370DB'),
+            percentStage: parseInt(getSetting('percentStage', '60')),
+            sliderSplitPoint: parseInt(getSetting('sliderSplitPoint', '50')),
+            sliderWidth: parseInt(getSetting('sliderWidth', '200')),
+            showPercentage: getSetting('showPercentage', 'true') === 'true'
+        };
+        
         customSlider.value = volumeToSlider(Spicetify.Player.getVolume());
 
-        // Update the track gradient background and label text dynamically
-        function updateSliderView(sliderVal) {
-            const realVolumePercent = Math.round(sliderToVolume(sliderVal) * 100);
-            percentLabel.innerText = `${realVolumePercent}%`;
+        const percentLabel = document.createElement('div');
+        percentLabel.id = 'fine-volume-label';
+        percentLabel.style.cssText = `
+            font-size: 11px;
+            font-weight: bold;
+            font-family: var(--font-family, sans-serif);
+            transition: color 0.2s ease;
+            min-width: 32px;
+            text-align: left;
+        `;
 
-            if (sliderVal <= SLIDER_SPLIT_POINT) {
-                percentLabel.style.color = COLOR_START;
-            } else {
-                percentLabel.style.color = COLOR_TEXT_STAGE2;
-            }
+        wrapper.appendChild(customSlider);
+        wrapper.appendChild(percentLabel);
+        volumeContainer.appendChild(wrapper);
 
-            customSlider.style.background = `linear-gradient(to right, ${COLOR_START} 0%, ${COLOR_END} ${sliderVal}%, ${COLOR_EMPTY} ${sliderVal}%, ${COLOR_EMPTY} 100%)`;
-        }
-
-        updateSliderView(parseFloat(customSlider.value));
+        applyStylesAndUpdates();
 
         customSlider.addEventListener('input', (e) => {
             const val = parseFloat(e.target.value);
-            updateSliderView(val);
+            triggerSliderUpdate(val);
             Spicetify.Player.setVolume(sliderToVolume(val));
         });
 
-        // Intercept mouse wheel scrolling on the custom slider area
         wrapper.addEventListener('wheel', (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -168,26 +203,89 @@
             let newSliderVal = Math.min(100, Math.max(0, currentSliderVal + step));
 
             customSlider.value = newSliderVal;
-            updateSliderView(newSliderVal);
+            triggerSliderUpdate(newSliderVal);
             Spicetify.Player.setVolume(sliderToVolume(newSliderVal));
         }, { passive: false });
+    }
 
-        wrapper.appendChild(percentLabel);
-        wrapper.appendChild(customSlider);
-        volumeContainer.appendChild(wrapper);
+    function openSettingsModal() {
+        const modalContainer = document.createElement('div');
+        modalContainer.id = 'fine-volume-modal';
+        modalContainer.style.cssText = `
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            padding: 20px;
+            color: #ffffff;
+            font-family: var(--font-family, sans-serif);
+            background-color: #181818;
+        `;
 
-        // Sync custom slider state if volume changes externally (e.g., media keys, system level)
-        Spicetify.Player.addEventListener('volumechange', () => {
-            const updatedVol = Spicetify.Player.getVolume();
-            const sliderVal = volumeToSlider(updatedVol);
-            customSlider.value = sliderVal;
-            updateSliderView(sliderVal);
+        function createSettingRow(labelText, type, configKey, extraProps = {}) {
+            const row = document.createElement('div');
+            row.style.cssText = 'display: flex; justify-content: space-between; align-items: center; gap: 20px;';
+            
+            const label = document.createElement('label');
+            label.innerText = labelText;
+            label.style.fontSize = '14px';
+
+            const input = document.createElement('input');
+            input.type = type;
+            
+            if (type === 'checkbox') {
+                input.checked = getSetting(configKey, 'true') === 'true';
+                input.addEventListener('change', (e) => {
+                    setSetting(configKey, e.target.checked ? 'true' : 'false');
+                });
+            } else {
+                input.value = getSetting(configKey, config[configKey].toString());
+                input.style.cssText = 'background: #282828; border: 1px solid #404040; color: white; padding: 4px 8px; border-radius: 4px; width: 80px;';
+                Object.assign(input, extraProps);
+                input.addEventListener('input', (e) => {
+                    setSetting(configKey, e.target.value);
+                });
+            }
+
+            row.appendChild(label);
+            row.appendChild(input);
+            return row;
+        }
+
+        modalContainer.appendChild(createSettingRow('Show Percentage Text', 'checkbox', 'showPercentage'));
+        modalContainer.appendChild(createSettingRow('Slider Width (px)', 'number', 'sliderWidth', { min: 100, max: 400 }));
+        modalContainer.appendChild(createSettingRow('Curve Limit Vol % (0-100)', 'number', 'percentStage', { min: 5, max: 95 }));
+        modalContainer.appendChild(createSettingRow('Slider Split Point (0-100)', 'number', 'sliderSplitPoint', { min: 5, max: 95 }));
+        
+        modalContainer.appendChild(createSettingRow('Gradient Start Color', 'color', 'colorStart'));
+        modalContainer.appendChild(createSettingRow('Gradient End Color', 'color', 'colorEnd'));
+        modalContainer.appendChild(createSettingRow('Slider Track Color', 'color', 'colorEmpty'));
+        modalContainer.appendChild(createSettingRow('Stage 2 Text Color', 'color', 'colorTextStage2'));
+        modalContainer.appendChild(createSettingRow('Stage 2 Thumb Color (If text hidden)', 'color', 'colorThumbStage2'));
+        
+        Spicetify.PopupModal.display({
+            title: 'FineVolume Configuration',
+            content: modalContainer
         });
     }
+
+    // RELIABLE TOPBAR BUTTON INJECTION
+    // The "volume-2" icon is built-in and will always render correctly
+    new Spicetify.Topbar.Button("FineVolume Settings", "⚙️", openSettingsModal);
+
+    // Sync custom slider state if volume changes externally (e.g., media keys, system level)
+    Spicetify.Player.addEventListener('volumechange', () => {
+        const slider = document.getElementById('custom-fine-volume');
+        if (slider) {
+            const updatedVol = Spicetify.Player.getVolume();
+            const sliderVal = volumeToSlider(updatedVol);
+            slider.value = sliderVal;
+            triggerSliderUpdate(sliderVal);
+        }
+    });
 
     // Monitor DOM mutations to re-inject the slider if Spotify re-renders the player UI
     const observer = new MutationObserver(() => injectCustomSlider());
     observer.observe(document.body, { childList: true, subtree: true });
-    
+
     injectCustomSlider();
 })();
