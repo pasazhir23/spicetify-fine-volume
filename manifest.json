@@ -1,9 +1,10 @@
 {
   "name": "FineVolume",
   "description": "Re-scales the volume slider for precise lower-range adjustment with custom gradients, scroll support, and a Settings UI.",
-  "preview": "preview.png",
   "main": "fine-volume.js",
   "readme": "README.md",
-  "authors": ["pasazhir"],
+  "authors": [
+    {"name": "pasazhir", "url": "https://github.com/pasazhir23", }
+             ],
   "tags": ["volume", "utility", "audio", "control"]
 }
